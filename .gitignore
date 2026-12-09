@@ -1,0 +1,23 @@
+# Release / Build outputs
+dist/
+bin/
+obj/
+publish/
+*.exe
+*.dll
+*.pdb
+*.nupkg
+*.snupkg
+
+# IDE & Editor
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+*.slnx.user
+
+# OS generated files
+Thumbs.db
+Desktop.ini
+.DS_Store
