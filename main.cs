@@ -66,16 +66,22 @@ internal static unsafe class Program
     private const DWMWINDOWATTRIBUTE DWMWA_USE_IMMERSIVE_DARK_MODE_OLD = (DWMWINDOWATTRIBUTE)19;
 
     // Win10 无边框未激活时，uDWM 不会为 CyTopHeight=1 顶边绘制边框，用预乘半透明灰匹配左/右/下原生未激活边
-    private const uint Win10InactiveTopBorderBGRA = 0x702B2B2Bu;
-    private const uint WindowBgColorRef = 0x00241E1Eu;          // #1E1E24 (BGR)
-    private const uint CaptionHoverColorRef = 0x003D3232u;      // #32323D (BGR)
-    private const uint CaptionCloseHoverColorRef = 0x002311E8u; // #E81123 (BGR)
-    private const uint CaptionIconActiveColorRef = 0x00F6F5F5u; // #F5F5F6 (BGR)
-    private const uint CaptionIconDimColorRef = 0x009B9390u;    // #90939B (BGR)
+    private const uint Win10DarkInactiveTopBorderBGRA = 0x702B2B2Bu;
+    private const uint Win10LightInactiveTopBorderBGRA = 0x704E4E4Eu;
+    private const uint DarkWindowBgColorRef = 0x00241E1Eu;          // #1E1E24 (BGR)
+    private const uint DarkCaptionHoverColorRef = 0x003D3232u;      // #32323D (BGR)
+    private const uint DarkCaptionIconActiveColorRef = 0x00F6F5F5u; // #F5F5F6 (BGR)
+    private const uint DarkCaptionIconDimColorRef = 0x009B9390u;    // #90939B (BGR)
+    private const uint LightWindowBgColorRef = 0x00FFFFFFu;         // #FFFFFF (BGR)
+    private const uint LightCaptionHoverColorRef = 0x00E5E5E5u;     // #E5E5E5 (BGR)
+    private const uint LightCaptionIconActiveColorRef = 0x001A1A1Au;// #1A1A1A (BGR)
+    private const uint LightCaptionIconDimColorRef = 0x00999999u;   // #999999 (BGR)
+    private const uint CaptionCloseHoverColorRef = 0x002311E8u;     // #E81123 (BGR)
 
     private enum CaptionBtn
     {
         None,
+        Theme,
         Min,
         Max,
         Close
@@ -84,6 +90,7 @@ internal static unsafe class Program
     private static readonly bool IsWindows11 = OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000);
     private static readonly WNDPROC KeepAliveWndProc = WndProc;
 
+    private static bool _isDarkTheme = false;
     private static bool _isWindowActive = true;
     private static CaptionBtn _hoveredBtn = CaptionBtn.None;
     private static CaptionBtn _pressedBtn = CaptionBtn.None;
@@ -159,10 +166,10 @@ internal static unsafe class Program
         }
     }
 
-    // ApplyNativeFrameTheme 通过 DWMWA_USE_IMMERSIVE_DARK_MODE 将 Win10 原生 1px 边框切为暗灰 (#262626)
+    // ApplyNativeFrameTheme 通过 DWMWA_USE_IMMERSIVE_DARK_MODE 切换 Win10/Win11 原生边框深浅色模式
     private static void ApplyNativeFrameTheme(HWND hwnd)
     {
-        BOOL useDark = true;
+        BOOL useDark = _isDarkTheme;
         HRESULT hr = PInvoke.DwmSetWindowAttribute(
             hwnd,
             DWMWINDOWATTRIBUTE.DWMWA_USE_IMMERSIVE_DARK_MODE,
@@ -233,7 +240,14 @@ internal static unsafe class Program
     private static bool PointInRect(in RECT r, int x, int y) =>
         x >= r.left && x < r.right && y >= r.top && y < r.bottom;
 
-    private static (int w, int h, int topInset, int capH, RECT minRect, RECT maxRect, RECT closeRect) GetCaptionButtonRects(HWND hwnd)
+    private static void ToggleTheme(HWND hwnd)
+    {
+        _isDarkTheme = !_isDarkTheme;
+        ApplyNativeFrameTheme(hwnd);
+        PInvoke.InvalidateRect(hwnd, (RECT*)null, false);
+    }
+
+    private static (int w, int h, int topInset, int capH, RECT themeRect, RECT minRect, RECT maxRect, RECT closeRect) GetCaptionButtonRects(HWND hwnd)
     {
         PInvoke.GetClientRect(hwnd, out RECT rc);
         int w = rc.right - rc.left;
@@ -246,12 +260,14 @@ internal static unsafe class Program
         var closeRect = new RECT { left = w - btnW, top = topInset, right = w, bottom = capH };
         var maxRect = new RECT { left = w - btnW * 2, top = topInset, right = w - btnW, bottom = capH };
         var minRect = new RECT { left = w - btnW * 3, top = topInset, right = w - btnW * 2, bottom = capH };
-        return (w, h, topInset, capH, minRect, maxRect, closeRect);
+        var themeRect = new RECT { left = w - btnW * 4, top = topInset, right = w - btnW * 3, bottom = capH };
+        return (w, h, topInset, capH, themeRect, minRect, maxRect, closeRect);
     }
 
     private static CaptionBtn HitTestCaptionBtn(HWND hwnd, int x, int y)
     {
-        var (_, _, _, _, minRect, maxRect, closeRect) = GetCaptionButtonRects(hwnd);
+        var (_, _, _, _, themeRect, minRect, maxRect, closeRect) = GetCaptionButtonRects(hwnd);
+        if (PointInRect(themeRect, x, y)) return CaptionBtn.Theme;
         if (PointInRect(minRect, x, y)) return CaptionBtn.Min;
         if (PointInRect(maxRect, x, y)) return CaptionBtn.Max;
         if (PointInRect(closeRect, x, y)) return CaptionBtn.Close;
@@ -496,6 +512,9 @@ internal static unsafe class Program
                     {
                         switch (b)
                         {
+                            case CaptionBtn.Theme:
+                                ToggleTheme(hWnd);
+                                break;
                             case CaptionBtn.Min:
                                 PInvoke.ShowWindow(hWnd, SHOW_WINDOW_CMD.SW_MINIMIZE);
                                 break;
@@ -578,12 +597,13 @@ internal static unsafe class Program
 
         var ptClient = new Point(x, y);
         PInvoke.ScreenToClient(hwnd, ref ptClient);
-        var (_, _, _, capH, _, _, _) = GetCaptionButtonRects(hwnd);
+        var (_, _, _, capH, _, _, _, _) = GetCaptionButtonRects(hwnd);
 
         switch (HitTestCaptionBtn(hwnd, ptClient.X, ptClient.Y))
         {
             case CaptionBtn.Max:
                 return (LRESULT)(IsWindows11 ? HTMAXBUTTON : HTCLIENT);
+            case CaptionBtn.Theme:
             case CaptionBtn.Min:
             case CaptionBtn.Close:
                 return (LRESULT)HTCLIENT;
@@ -685,7 +705,7 @@ internal static unsafe class Program
 
         try
         {
-            var (w, h, topInset, _, minRect, maxRect, closeRect) = GetCaptionButtonRects(hwnd);
+            var (w, h, topInset, _, themeRect, minRect, maxRect, closeRect) = GetCaptionButtonRects(hwnd);
             if (w <= 0 || h <= 0)
                 return;
 
@@ -704,7 +724,8 @@ internal static unsafe class Program
                     PInvoke.FillRect(memDc, &topLine, blackBrush);
                 }
 
-                HBRUSH bgBrush = PInvoke.CreateSolidBrush(new COLORREF(WindowBgColorRef));
+                uint bgColor = _isDarkTheme ? DarkWindowBgColorRef : LightWindowBgColorRef;
+                HBRUSH bgBrush = PInvoke.CreateSolidBrush(new COLORREF(bgColor));
                 try
                 {
                     var body = new RECT { left = 0, top = topInset, right = w, bottom = h };
@@ -715,11 +736,12 @@ internal static unsafe class Program
                     PInvoke.DeleteObject(bgBrush);
                 }
 
-                DrawCaptionButtons(memDc, GetWindowDpi(hwnd), zoomed, minRect, maxRect, closeRect);
+                DrawCaptionButtons(memDc, GetWindowDpi(hwnd), zoomed, themeRect, minRect, maxRect, closeRect);
 
                 if (win10TopPatch && !_isWindowActive)
                 {
-                    BlitTopBorderPixelRow(hdc, w, Win10InactiveTopBorderBGRA);
+                    uint topBorderBgra = _isDarkTheme ? Win10DarkInactiveTopBorderBGRA : Win10LightInactiveTopBorderBGRA;
+                    BlitTopBorderPixelRow(hdc, w, topBorderBgra);
                     if (h > 1)
                         PInvoke.BitBlt(hdc, 0, 1, w, h - 1, memDc, 0, 1, ROP_CODE.SRCCOPY);
                 }
@@ -741,7 +763,7 @@ internal static unsafe class Program
         }
     }
 
-    private static void DrawCaptionButtons(HDC hdc, uint dpi, bool zoomed, RECT minRect, RECT maxRect, RECT closeRect)
+    private static void DrawCaptionButtons(HDC hdc, uint dpi, bool zoomed, RECT themeRect, RECT minRect, RECT maxRect, RECT closeRect)
     {
         var lf = new LOGFONTW
         {
@@ -756,11 +778,17 @@ internal static unsafe class Program
         face.AsSpan().CopyTo(lf.lfFaceName.AsSpan());
 
         HFONT iconFont = PInvoke.CreateFontIndirect(&lf);
-        HGDIOBJ oldFont = PInvoke.SelectObject(hdc, iconFont);
+        lf.lfHeight = -ScaleDpi(12, dpi);
+        HFONT themeFont = PInvoke.CreateFontIndirect(&lf);
+
+        HGDIOBJ oldFont = PInvoke.SelectObject(hdc, themeFont);
         try
         {
             PInvoke.SetBkMode(hdc, BACKGROUND_MODE.TRANSPARENT);
 
+            DrawButton(hdc, CaptionBtn.Theme, themeRect, _isDarkTheme ? "\uE706" : "\uE708");
+
+            PInvoke.SelectObject(hdc, iconFont);
             DrawButton(hdc, CaptionBtn.Min, minRect, "\uE921");
             DrawButton(hdc, CaptionBtn.Max, maxRect, zoomed ? "\uE923" : "\uE922");
             DrawButton(hdc, CaptionBtn.Close, closeRect, "\uE8BB");
@@ -768,6 +796,7 @@ internal static unsafe class Program
         finally
         {
             PInvoke.SelectObject(hdc, oldFont);
+            PInvoke.DeleteObject(themeFont);
             PInvoke.DeleteObject(iconFont);
         }
 
@@ -775,11 +804,13 @@ internal static unsafe class Program
         {
             bool active = (_pressedBtn != CaptionBtn.None && _pressedBtn == b && _hoveredBtn == b) ||
                           (_pressedBtn == CaptionBtn.None && _hoveredBtn == b);
-            uint iconCol = _isWindowActive ? CaptionIconActiveColorRef : CaptionIconDimColorRef;
+            uint iconCol = _isDarkTheme
+                ? (_isWindowActive ? DarkCaptionIconActiveColorRef : DarkCaptionIconDimColorRef)
+                : (_isWindowActive ? LightCaptionIconActiveColorRef : LightCaptionIconDimColorRef);
 
             if (active)
             {
-                uint hoverCol = CaptionHoverColorRef;
+                uint hoverCol = _isDarkTheme ? DarkCaptionHoverColorRef : LightCaptionHoverColorRef;
                 if (b == CaptionBtn.Close)
                 {
                     hoverCol = CaptionCloseHoverColorRef;
