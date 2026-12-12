@@ -66,8 +66,7 @@ internal static unsafe class Program
     private const DWMWINDOWATTRIBUTE DWMWA_USE_IMMERSIVE_DARK_MODE_OLD = (DWMWINDOWATTRIBUTE)19;
 
     // Win10 无边框未激活时，uDWM 不会为 CyTopHeight=1 顶边绘制边框，用预乘半透明灰匹配左/右/下原生未激活边
-    private const uint Win10DarkInactiveTopBorderBGRA = 0x702B2B2Bu;
-    private const uint Win10LightInactiveTopBorderBGRA = 0x704E4E4Eu;
+    private const uint Win10InactiveTopBorderBGRA = 0x702B2B2Bu;
     private const uint DarkWindowBgColorRef = 0x00241E1Eu;          // #1E1E24 (BGR)
     private const uint DarkCaptionHoverColorRef = 0x003D3232u;      // #32323D (BGR)
     private const uint DarkCaptionIconActiveColorRef = 0x00F6F5F5u; // #F5F5F6 (BGR)
@@ -166,10 +165,10 @@ internal static unsafe class Program
         }
     }
 
-    // ApplyNativeFrameTheme 通过 DWMWA_USE_IMMERSIVE_DARK_MODE 切换 Win10/Win11 原生边框深浅色模式
+    // ApplyNativeFrameTheme 通过 DWMWA_USE_IMMERSIVE_DARK_MODE 维持 Win10 原生 1px 暗灰边框 (#262626)，并在 Win11 跟随深浅色模式
     private static void ApplyNativeFrameTheme(HWND hwnd)
     {
-        BOOL useDark = _isDarkTheme;
+        BOOL useDark = !IsWindows11 || _isDarkTheme;
         HRESULT hr = PInvoke.DwmSetWindowAttribute(
             hwnd,
             DWMWINDOWATTRIBUTE.DWMWA_USE_IMMERSIVE_DARK_MODE,
@@ -243,7 +242,8 @@ internal static unsafe class Program
     private static void ToggleTheme(HWND hwnd)
     {
         _isDarkTheme = !_isDarkTheme;
-        ApplyNativeFrameTheme(hwnd);
+        if (IsWindows11)
+            ApplyNativeFrameTheme(hwnd);
         PInvoke.InvalidateRect(hwnd, (RECT*)null, false);
     }
 
@@ -740,8 +740,7 @@ internal static unsafe class Program
 
                 if (win10TopPatch && !_isWindowActive)
                 {
-                    uint topBorderBgra = _isDarkTheme ? Win10DarkInactiveTopBorderBGRA : Win10LightInactiveTopBorderBGRA;
-                    BlitTopBorderPixelRow(hdc, w, topBorderBgra);
+                    BlitTopBorderPixelRow(hdc, w, Win10InactiveTopBorderBGRA);
                     if (h > 1)
                         PInvoke.BitBlt(hdc, 0, 1, w, h - 1, memDc, 0, 1, ROP_CODE.SRCCOPY);
                 }
